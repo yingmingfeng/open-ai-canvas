@@ -1,0 +1,42 @@
+{
+  "name": "open-ai-canvas",
+  "pluginName": "影策",
+  "description": "AI 影视创作工作台（open-ai-canvas）：小说→成片流水线 + 无限画布，在 dida 标签里连接本机影策服务",
+  "version": "1.9.0",
+  "author": "ddcat-ai (open-ai-canvas) / dida 插件化",
+  "logo": "logo.svg",
+  "main": "index.html",
+  "entryUrl": "../web/dist/index.html",
+  "development": "http://127.0.0.1:13721/",
+  "developmentBackend": "http://127.0.0.1:13720/",
+  "devServer": {
+    "command": "E:/nvm/global/node_modules/bun/bin/bun.exe",
+    "args": [
+      "../dida-plugin/dev-all.mjs"
+    ],
+    "cwd": "../web",
+    "healthcheck": "/",
+    "startupTimeoutMs": 300000
+  },
+  "pluginType": "ui",
+  "category": "tools",
+  "apiProfile": "bridge",
+  "height": 800,
+  "permissions": [
+    "shell.open",
+    "storage",
+    "dialog.open"
+  ],
+  "features": [
+    {
+      "code": "yingce",
+      "explain": "打开影策创作工作台",
+      "cmds": [
+        "影策",
+        "yingce",
+        "open-ai-canvas",
+        "影视创作"
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { FFmpeg } from "@ffmpeg/ffmpeg";
+import { createDidaFFmpeg, hasDidaMedia } from "@/lib/media/dida-ffmpeg";
 import workerUrl from "@ffmpeg/ffmpeg/worker?worker&url";
 import coreUrl from "@ffmpeg/core?url";
 import wasmUrl from "@ffmpeg/core/wasm?url";
@@ -59,7 +60,20 @@ function motionExpression(points: ReturnType<typeof cutMotionPoints>, property: 
 
 async function withCutEncoder<T>(signal: AbortSignal, work: (encoder: FFmpeg) => Promise<T>) {
     signal.throwIfAborted();
-    const encoder = new FFmpeg();
+    // 宿主内置 ffmpeg 优先（原生二进制，不用背 31MB 的 wasm）；不在 dida
+    // 插件环境里时回退 wasm 版（独立部署场景仍能工作）。
+    const useDida = hasDidaMedia();
+    // wasm 版：dida 插件构建（__DIDA_HOST_FFMPEG__ = true）下整段是编译期
+    // 死代码，被摇掉后 31MB 的 ffmpeg-core 不进产物。
+    let encoder: FFmpeg;
+    if (useDida) {
+        encoder = createDidaFFmpeg("") as unknown as FFmpeg;
+    } else if (!__DIDA_HOST_FFMPEG__) {
+        const { FFmpeg: WasmFFmpeg } = await import("@ffmpeg/ffmpeg");
+        encoder = new WasmFFmpeg();
+    } else {
+        throw new Error("当前构建不含 ffmpeg.wasm 兜底，且宿主未提供 ffmpeg 能力");
+    }
     let cancel!: () => void;
     const cancelled = new Promise<never>((_resolve, reject) => {
         cancel = () => {
@@ -69,7 +83,19 @@ async function withCutEncoder<T>(signal: AbortSignal, work: (encoder: FFmpeg) =>
         signal.addEventListener("abort", cancel, { once: true });
     });
     try {
-        const render = encoder.load({ classWorkerURL: workerUrl, coreURL: coreUrl, wasmURL: wasmUrl }).then(() => {
+        const loadOptions = useDida
+            ? undefined
+            : !__DIDA_HOST_FFMPEG__
+              ? await (async () => {
+                    const [{ default: workerUrl }, { default: coreUrl }, { default: wasmUrl }] = await Promise.all([
+                        import("@ffmpeg/ffmpeg/worker?worker&url"),
+                        import("@ffmpeg/core?url"),
+                        import("@ffmpeg/core/wasm?url"),
+                    ]);
+                    return { classWorkerURL: workerUrl, coreURL: coreUrl, wasmURL: wasmUrl };
+                })()
+              : undefined;
+        const render = encoder.load(loadOptions).then(() => {
             signal.throwIfAborted();
             return work(encoder);
         });

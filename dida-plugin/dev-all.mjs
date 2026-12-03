@@ -14,6 +14,9 @@
  * cwd 失效报 ENOENT，报错里的路径看着还是对的，极难定位。
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
@@ -56,8 +59,9 @@ const targets = [
     cwd: resolve(root, 'backend'),
     env: cleanEnv({
       CANVAS_BACKEND_ADDR: BACKEND_ADDR,
-      // 与官方 scripts/start-local.ps1 的调试数据分离，互不污染。
-      CANVAS_BACKEND_DATA_DIR: resolve(root, '.local/dida-dev'),
+      // 数据目录：优先问宿主要（用户在设置页改过位置时以宿主为准），
+      // 拿不到（不在 dida 插件环境里）再退回仓库内的开发目录。
+      CANVAS_BACKEND_DATA_DIR: resolveDataDir(),
       // proxy.golang.org 在当前网络下 Bad Gateway，走国内镜像。
       GOPROXY: 'https://goproxy.cn,direct',
       GOTOOLCHAIN: 'local',
@@ -82,6 +86,31 @@ const targets = [
     }),
   },
 ];
+
+/**
+ * 问宿主要插件数据目录（与宿主 `window.dida.getPluginDataDir()` 同一口径：
+ * 全局位置 + 用户对单插件的覆盖）。
+ *
+ * 开发模式下后端由本启动器拉起（不是宿主 spawn），所以宿主不会注入
+ * `{dataDir}` —— 这里自己去问一次，拿不到再退回仓库内的开发目录。
+ */
+function resolveDataDir() {
+  const fallback = resolve(root, '.local/dida-dev');
+  try {
+    const manifest = JSON.parse(
+      fs.readFileSync(resolve(root, 'dida-plugin/package.json'), 'utf8'),
+    );
+    // 宿主把数据目录写在 ~/.dida/plugins/plugins.json 的 dataDir 字段
+    // （用户可单独指定）；开发插件也登记在那里。
+    const statePath = path.join(os.homedir(), '.dida', 'plugins', 'plugins.json');
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const entry = (state.installed ?? []).find((item) => item?.name === manifest.name);
+    if (entry?.dataDir) return entry.dataDir;
+  } catch {
+    // 读不到就退回开发目录
+  }
+  return fallback;
+}
 
 const children = new Map();
 let exiting = false;

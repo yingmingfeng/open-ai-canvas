@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -142,7 +143,15 @@ func run(ctx context.Context) error {
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, svc)
 	handler.RegisterCanvasAPI(api, svc)
-	r.NoRoute(handler.SystemProxyNoRouteHandler(svc))
+	proxyNoRoute := handler.SystemProxyNoRouteHandler(svc)
+	// dida 插件版：后端同源托管前端静态产物。独立部署（web dev server 分开跑）
+	// 时 CANVAS_WEB_ROOT 不设，行为与上游完全一致。
+	// 生产插件包里前端在 <packageRoot>/web，由清单 backend.env 传入。
+	if webRoot := strings.TrimSpace(os.Getenv("CANVAS_WEB_ROOT")); webRoot != "" {
+		r.NoRoute(staticFallback(webRoot, proxyNoRoute))
+	} else {
+		r.NoRoute(proxyNoRoute)
+	}
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -369,4 +378,45 @@ func allowedOriginWithPolicy(c *gin.Context, origin string, policy corsPolicy) b
 	}
 	host := strings.ToLower(parsed.Hostname())
 	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && (parsed.Scheme == "http" || parsed.Scheme == "https")
+}
+
+// staticFallback 在 dida 插件形态下由后端同源托管前端静态产物：
+//   - 真实存在的文件（assets/*.js、图片等）直接由 http.FileServer 提供；
+//   - 前端路由（history 模式的 SPA 路径）回退到 index.html；
+//   - /api/* 仍交给上游的 SystemProxyNoRouteHandler（短渠道代理），不受影响。
+//
+// 为什么要同源：插件标签只加载一个 loopback 地址（宿主分配的端口），前端的
+// `/api/*` 相对请求必须打到同一个端口的 Go 后端；前端单独另起一个 dev server
+// 就回到了「两个端口」的开发形态，无法作为单端口的生产包分发。
+func staticFallback(webRoot string, proxy gin.HandlerFunc) gin.HandlerFunc {
+	root := filepath.Clean(webRoot)
+	fileServer := http.FileServer(http.Dir(root))
+	return func(c *gin.Context) {
+		p := c.Request.URL.Path
+		// API 路径（含短渠道代理 /api/<channel>/<path>）始终走原逻辑。
+		if strings.HasPrefix(p, "/api/") {
+			proxy(c)
+			return
+		}
+		// 防目录穿越：清理后的路径必须仍在 root 内，且不是以 /.. 开头。
+		rel := strings.TrimPrefix(filepath.Clean(p), string(filepath.Separator))
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		full := filepath.Join(root, rel)
+		if info, err := os.Stat(full); err == nil && !info.IsDir() {
+			// 文件存在：让 FileServer 按原路径提供（它会自己再拼一次 root）。
+			c.Request.URL.Path = p
+			fileServer.ServeHTTP(c.Writer, c.Request)
+			return
+		}
+		// SPA fallback：前端路由 / 首页都回 index.html。
+		indexPath := filepath.Join(root, "index.html")
+		if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {
+			http.ServeFile(c.Writer, c.Request, indexPath)
+			return
+		}
+		proxy(c)
+	}
 }

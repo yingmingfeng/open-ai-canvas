@@ -1,0 +1,4 @@
+# 打包中间产物（由 scripts/build-package.mjs 生成，不入库）
+server/
+web/
+dist/

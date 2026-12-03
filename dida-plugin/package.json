@@ -38,5 +38,33 @@
         "影视创作"
       ]
     }
-  ]
+  ],
+  "platforms": [
+    "win32-x64",
+    "win32-arm64",
+    "linux-x64",
+    "linux-arm64"
+  ],
+  "backend": {
+    "executables": {
+      "win32-x64": "server/yingce-win32-x64.exe",
+      "win32-arm64": "server/yingce-win32-arm64.exe",
+      "linux-x64": "server/yingce-linux-x64",
+      "linux-arm64": "server/yingce-linux-arm64"
+    },
+    "args": [],
+    "env": {
+      "CANVAS_BACKEND_ADDR": "127.0.0.1:{port}",
+      "CANVAS_BACKEND_DATA_DIR": "{dataDir}"
+    },
+    "cwd": "{packageRoot}",
+    "healthcheck": "/api/health",
+    "startupTimeoutMs": 60000,
+    "portRange": [
+      13800,
+      13899
+    ],
+    "stopOnAppExit": true,
+    "description": "影策后端服务（AI 影视创作流水线）"
+  }
 }

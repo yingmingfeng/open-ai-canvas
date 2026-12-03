@@ -19,6 +19,9 @@ export default defineConfig({
     plugins: [react(), resilientPreload(), startupChunks(), inspirationContent(webDir)],
     define: {
         __APP_VERSION__: JSON.stringify(appVersion),
+        // dida 插件形态：宿主内置 ffmpeg，前端不再携带 ffmpeg-core.wasm（31MB）。
+        // 构建时置 1 → wasm 相关依赖被摇掉；不置（独立部署）→ 保持 wasm 路线。
+        __DIDA_HOST_FFMPEG__: JSON.stringify(process.env.DIDA_HOST_FFMPEG === "1"),
         __APP_CHANGELOG__: JSON.stringify(appChangelog),
         "import.meta.env.VITE_APP_VERSION": JSON.stringify(appVersion),
         "import.meta.env.VITE_BUILD_COMMIT": JSON.stringify(buildCommit),

@@ -1,4 +1,5 @@
 import { FFmpeg } from "@ffmpeg/ffmpeg";
+import { createDidaFFmpeg, hasDidaMedia } from "@/lib/media/dida-ffmpeg";
 import ffmpegCoreURL from "@ffmpeg/core?url";
 import ffmpegWasmURL from "@ffmpeg/core/wasm?url";
 import { fetchFile } from "@ffmpeg/util";
@@ -21,16 +22,40 @@ let ffmpegJobSerial = 0;
 // FFmpeg 只在用户明确开始媒体处理时加载，避免 wasm 和 worker 进入画布首屏路径。
 export async function loadFFmpeg(onProgress?: (progress: MergeVideoProgress) => void) {
     if (ffmpegInstance) return ffmpegInstance;
-    const ffmpeg = new FFmpeg();
-    try {
-        onProgress?.({ phase: "loading", progress: 0 });
-        await ffmpeg.load({ coreURL: ffmpegCoreURL, wasmURL: ffmpegWasmURL });
-        ffmpegInstance = ffmpeg;
-        return ffmpeg;
-    } catch (cause) {
-        ffmpeg.terminate();
-        throw new Error(FFMPEG_LOAD_ERROR, { cause });
+    // 宿主内置 ffmpeg 优先：原生二进制比 wasm 快一个量级，且不用背 31MB 的
+    // ffmpeg-core.wasm（dida 插件形态下 wasm 由宿主统一提供）。
+    if (hasDidaMedia()) {
+        const dida = createDidaFFmpeg("");
+        try {
+            onProgress?.({ phase: "loading", progress: 0 });
+            await dida.load();
+            ffmpegInstance = dida as unknown as FFmpeg;
+            return ffmpegInstance;
+        } catch (cause) {
+            dida.terminate();
+            throw new Error("宿主 ffmpeg 加载失败：" + String(cause), { cause });
+        }
     }
+    // wasm 版：dida 插件构建（__DIDA_HOST_FFMPEG__ = true）下整段是编译期
+    // 死代码，被摇掉后 31MB 的 ffmpeg-core 不进产物。
+    if (!__DIDA_HOST_FFMPEG__) {
+        const { FFmpeg: WasmFFmpeg } = await import("@ffmpeg/ffmpeg");
+        const [{ default: ffmpegCoreURL }, { default: ffmpegWasmURL }] = await Promise.all([
+            import("@ffmpeg/core?url"),
+            import("@ffmpeg/core/wasm?url"),
+        ]);
+        const ffmpeg = new WasmFFmpeg();
+        try {
+            onProgress?.({ phase: "loading", progress: 0 });
+            await ffmpeg.load({ coreURL: ffmpegCoreURL, wasmURL: ffmpegWasmURL });
+            ffmpegInstance = ffmpeg;
+            return ffmpeg;
+        } catch (cause) {
+            ffmpeg.terminate();
+            throw new Error(FFMPEG_LOAD_ERROR, { cause });
+        }
+    }
+    throw new Error(FFMPEG_LOAD_ERROR);
 }
 
 function resetFFmpeg(ffmpeg: FFmpeg) {

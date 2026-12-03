@@ -36,7 +36,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx); err != nil {
-		log.Fatal(err)
+		// 不能用 log.Fatal：logging.Setup 把标准库 log 的级别降到 WARN，而
+		// log.Fatal 内部走的是 Info 级 Print —— 启动失败会被直接过滤掉，进程
+		// 静默 exit 1（宿主侧只能看到「后端已退出（code=1）」、日志空白）。
+		slog.Error("backend exited with error", "error", err)
+		os.Exit(1)
 	}
 }
 

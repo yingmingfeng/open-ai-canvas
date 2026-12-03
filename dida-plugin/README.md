@@ -55,3 +55,54 @@
 4. **首次 `go build` 可能假死**：模块已缓存但编译阶段某个网络请求挂住（CPU 零增长、go-build 缓存不涨）。杀掉重跑即可（第二次 1 分 36 秒通过）。
 5. **dida dev 启动报 `An entry point is required`**：electron-vite 必须在 `apps/dida-desktop` 目录下跑，且参数是 `--remoteDebuggingPort 9222`（大写 D、无等号）。
 6. **`vite:prepare-out-dir` 撞 safe-delete 批量删除守卫**（dida 侧技能已记录）：启动前删整个 `dist/main`，别按 `chunks` 删。
+
+## 生产包（按平台单包）
+
+```bash
+# 1) 前端按 dida 形态构建（剥掉 ffmpeg-core.wasm，交给宿主提供 ffmpeg）
+cd web && DIDA_HOST_FFMPEG=1 bun run build
+# 2) 打当前平台的包（默认就是本机平台）
+node dida-plugin/scripts/build-package.mjs
+```
+
+产物：`dida-plugin/dist/open-ai-canvas-<平台>.dida-plugin.zip`，例如
+`open-ai-canvas-win32-x64.dida-plugin.zip`：
+
+```
+package.json                     清单（platforms=[当前平台]，backend.executables 只有它）
+server/yingce-win32-x64.exe      后端（宿主拉起，端口由宿主分配）
+web/                             前端产物（后端同源托管）
+plugin-packages/                 官方协议插件包（后端启动必需；已剔除 5 个支付插件 85MB）
+```
+
+**一个平台一个包**，不要四个平台塞一个 zip：后端是 ~80MB 的 Go 二进制，
+四平台混装会让每个用户下载 4 份、3 份永远用不上；而且清单里的 `platforms`
+必须与实际内容一致，否则宿主会误判可安装性。
+
+脚本会在打包前对**即将入库的那个二进制**做启动自检（起进程 → 探
+`/api/health` → 取 `/` 必须返回 HTML），失败即终止出包。
+
+### 生产包的三个硬约束
+
+1. **必须 cgo**：后端 SQLite 走 `gorm.io/driver/sqlite` → `mattn/go-sqlite3`。
+   `CGO_ENABLED=0` 编出来的是 stub，后端启动第一步就失败退出（连数据目录都不
+   创建，日志只有一行 `go-sqlite3 requires cgo to work`）。本机需要 mingw64
+   （本机 `E:\mingw64\bin\gcc.exe`）。所以**默认只打本机平台**，跨平台会直接
+   拒绝——要在哪个系统出包就在哪个系统上跑脚本。
+2. **必须剥符号表**（`-trimpath -ldflags=-s -w`）：不剥的包大近一倍，且实测这种
+   带 23 个长名 section（`/4`、`/20`… DWARF）的 PE 在当前 Windows 上被系统
+   直接拒载——双击弹「此应用无法在你的电脑上运行」，Node 里 `spawn EFTYPE`
+   （`ERROR_BAD_EXE_FORMAT`），与文件是否完整、架构是否匹配都无关。
+3. **入口是动态端口**：`entryUrl` 只写包内占位 `web/index.html`，真正加载的
+   `http://127.0.0.1:{port}/` 由宿主在 attach 前启动后端、拿到端口后覆盖。
+
+### 追加踩坑（2026-12-03）
+
+7. **`GOFLAGS=-mod=mod` 会让 go build 假死**：它会绕过本地模块缓存重新解析依赖，
+   卡在写 `.partial` 文件的权限锁上（CPU 零增长、无 compile 子进程）。打包脚本
+   里显式置空 `GOFLAGS`。
+8. **`log.Fatal` 的启动错误会被自己吞掉**：`logging.Setup` 把标准库 `log` 的级别
+   降到 WARN，而 `log.Fatal` 走的是 Info 级 `Print` → 被过滤 → 进程静默
+   `exit 1`，宿主侧只看到「后端已退出（code=1）」、日志空白。已在 `main()` 里
+   改成 `slog.Error(...) + os.Exit(1)`。
+

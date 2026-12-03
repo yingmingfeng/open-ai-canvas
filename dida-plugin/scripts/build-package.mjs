@@ -139,7 +139,7 @@ for (const key of ['development', 'developmentBackend', 'devServer']) {
 }
 // entryUrl 由宿主在 attach 时用分配到的端口覆盖；这里给一个明确的占位说明，
 // 不写死任何开发端口（写死会在宿主覆盖失败时静默指向错误地址）。
-manifest.entryUrl = 'dida-plugin://open-ai-canvas/';
+manifest.entryUrl = 'web/index.html';
 manifest.spa = true; // 前端 history 路由由后端 staticFallback 回 index.html
 manifest.backend = {
   executables: Object.fromEntries(
